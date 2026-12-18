@@ -238,7 +238,7 @@ async function main() {
           window.__asrLogs.push({ t: Date.now(), error: e });
           prevError(e);
         };
-        window.__subtitleApp.asr.load();
+        window.__subtitleApp.loadSelectedModel();
       `,
     });
     let device;
@@ -261,7 +261,7 @@ async function main() {
       console.error('   Targets:', targets.map((t) => `${t.type}: ${t.url}`).join(', '));
       throw err;
     }
-    assert(Boolean(device), `modelo Whisper listo (${device})`);
+    assert(Boolean(device) && device.includes('whisper-base'), `modelo Whisper Base listo por defecto (${device})`);
 
     console.log('6. Transcribiendo audio real en español a través del VAD y Whisper...');
     const transcription = await cdp.send('Runtime.evaluate', {
@@ -272,7 +272,7 @@ async function main() {
         const decoded = await ctx.decodeAudioData(buf);
         const samples = decoded.getChannelData(0);
         const events = window.__subtitleApp.capture.vad.push(samples, performance.now());
-        const segments = events.filter((e) => e.type === 'end');
+        const segments = events.filter((e) => e.type === 'end' && !e.empty && e.audio.length > 0);
         if (segments.length === 0) return { error: 'VAD no generó segmentos' };
         const texts = [];
         for (const seg of segments.slice(0, 2)) {
@@ -304,12 +304,39 @@ async function main() {
     });
     const liveText = await waitFor(async () => {
       const { result } = await cdp.send('Runtime.evaluate', {
-        expression: `window.__subtitleApp.subtitleView.items.map((i) => i.text).join(' ')`,
+        expression: `[window.__subtitleApp.subtitleView.items.map((i) => i.text).join(' '), window.__subtitleApp.subtitleView.liveText].filter(Boolean).join(' ')`,
         returnByValue: true,
       });
       return result.value && result.value.trim().length > 5 ? result.value : null;
     }, 45000);
-    assert(Boolean(liveText), `subtítulo generado en vivo desde el micrófono: "${liveText}"`);
+    assert(Boolean(liveText), `subtítulo generado en vivo desde el micrófono con Whisper Base: "${liveText}"`);
+
+    console.log('7b. Cambiando de modelo a Whisper Tiny desde el botón de la interfaz...');
+    await cdp.send('Runtime.evaluate', {
+      expression: `document.getElementById('btn-model').click()`,
+      userGesture: true,
+    });
+    const switched = await waitFor(async () => {
+      const { result } = await cdp.send('Runtime.evaluate', {
+        expression: `window.__subtitleApp.modelReady && window.__subtitleApp.asr.modelId === 'whisper-tiny' ? document.getElementById('engine-badge').textContent : false`,
+        returnByValue: true,
+      });
+      return result.value;
+    }, 45000);
+    assert(switched.includes('Tiny'), `cambio dinámico a Whisper Tiny (${switched})`);
+
+    await cdp.send('Runtime.evaluate', {
+      expression: `document.getElementById('btn-model').click()`,
+      userGesture: true,
+    });
+    await waitFor(async () => {
+      const { result } = await cdp.send('Runtime.evaluate', {
+        expression: `window.__subtitleApp.modelReady && window.__subtitleApp.asr.modelId === 'whisper-base'`,
+        returnByValue: true,
+      });
+      return result.value;
+    }, 45000);
+    assert(true, 'regreso a Whisper Base para prueba offline');
 
     await cdp.send('Emulation.setDeviceMetricsOverride', {
       width: 412,

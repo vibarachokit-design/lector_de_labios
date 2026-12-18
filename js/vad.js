@@ -24,15 +24,29 @@ export function computeRms(samples) {
   return Math.sqrt(sum / samples.length);
 }
 
+function concatFrames(frames) {
+  const totalLength = frames.reduce((acc, frame) => acc + frame.length, 0);
+  const audio = new Float32Array(totalLength);
+  let offset = 0;
+  for (const frame of frames) {
+    audio.set(frame, offset);
+    offset += frame.length;
+  }
+  return audio;
+}
+
 export class VadSegmenter {
   constructor({
     sampleRate = 16000,
     frameMs = 30,
-    silenceHangoverMs = 600,
+    silenceHangoverMs = 450,
     preRollMs = 300,
     minSpeechMs = 250,
     minVoicedMs = 150,
     maxSpeechMs = 15000,
+    chunkMs = 5000,
+    hardChunkMs = 7000,
+    chunkOverlapMs = 240,
     minThreshold = 0.012,
     noiseMultiplier = 2.8,
   } = {}) {
@@ -44,6 +58,9 @@ export class VadSegmenter {
     this.minSpeechMs = minSpeechMs;
     this.minVoicedMs = minVoicedMs;
     this.maxSpeechMs = maxSpeechMs;
+    this.chunkMs = chunkMs;
+    this.hardChunkMs = hardChunkMs;
+    this.chunkOverlapFrames = Math.max(0, Math.round(chunkOverlapMs / frameMs));
     this.minThreshold = minThreshold;
     this.noiseMultiplier = noiseMultiplier;
 
@@ -52,6 +69,7 @@ export class VadSegmenter {
     this.speechFrames = [];
     this.speaking = false;
     this.manual = false;
+    this.hasEmittedPartial = false;
     this.noiseFloor = 0.005;
     this.silenceMs = 0;
     this.voicedMs = 0;
@@ -95,6 +113,7 @@ export class VadSegmenter {
       if (rms >= threshold) {
         this.speaking = true;
         this.manual = false;
+        this.hasEmittedPartial = false;
         this.silenceMs = 0;
         this.voicedMs = this.frameMs;
         this.speechStartMs = this.ring[0].start;
@@ -105,16 +124,35 @@ export class VadSegmenter {
       return events;
     }
 
+    const isVoiced = rms >= threshold * 0.75;
+    const durationMs = frameEnd - this.speechStartMs;
+    const canSplit = this.chunkMs > 0 && durationMs >= this.chunkMs && this.voicedMs >= this.minVoicedMs;
+
+    if (canSplit && rms < threshold * 1.1 && this.silenceMs < this.silenceHangoverMs) {
+      const result = this.emitChunk(frameStart, true);
+      if (result) events.push(result);
+      this.speechFrames.push(frame);
+      this.silenceMs = this.frameMs;
+      return events;
+    }
+
     this.speechFrames.push(frame);
-    if (rms >= threshold * 0.75) {
+    if (isVoiced) {
       this.silenceMs = 0;
       this.voicedMs += this.frameMs;
     } else {
       this.silenceMs += this.frameMs;
     }
 
-    const durationMs = frameEnd - this.speechStartMs;
-    const shouldEnd = !this.manual && (this.silenceMs >= this.silenceHangoverMs || durationMs >= this.maxSpeechMs);
+    const updatedDurationMs = frameEnd - this.speechStartMs;
+    const hitHardChunk = canSplit && updatedDurationMs >= this.hardChunkMs && this.silenceMs < this.silenceHangoverMs;
+    if (hitHardChunk) {
+      const result = this.emitChunk(frameEnd, true);
+      if (result) events.push(result);
+      return events;
+    }
+
+    const shouldEnd = !this.manual && (this.silenceMs >= this.silenceHangoverMs || updatedDurationMs >= this.maxSpeechMs);
     if (shouldEnd) {
       const result = this.finishSegment(frameEnd);
       if (result) events.push(result);
@@ -122,10 +160,37 @@ export class VadSegmenter {
     return events;
   }
 
+  emitChunk(endMs, partial) {
+    const frames = this.speechFrames;
+    const startMs = this.speechStartMs;
+    const voicedMs = this.voicedMs;
+    const durationMs = Math.max(0, endMs - startMs);
+    if (frames.length === 0 || durationMs <= 0) return null;
+
+    if (partial) this.hasEmittedPartial = true;
+    const overlap = partial ? frames.slice(-this.chunkOverlapFrames) : [];
+    const overlapMs = overlap.length * this.frameMs;
+
+    this.speechFrames = overlap;
+    this.speechStartMs = endMs - overlapMs;
+    this.voicedMs = 0;
+
+    return {
+      type: 'end',
+      audio: concatFrames(frames),
+      startMs,
+      endMs,
+      durationMs,
+      voicedMs,
+      partial,
+    };
+  }
+
   beginManual(startMs) {
     if (this.speaking) return [];
     this.speaking = true;
     this.manual = true;
+    this.hasEmittedPartial = false;
     this.silenceMs = 0;
     this.voicedMs = this.frameMs;
     this.speechStartMs = this.ring.length > 0 ? this.ring[0].start : startMs;
@@ -145,27 +210,41 @@ export class VadSegmenter {
     const startMs = this.speechStartMs;
     const voicedMs = this.voicedMs;
     const durationMs = Math.max(0, endMs - startMs);
+    const hadPartial = this.hasEmittedPartial;
 
     this.speaking = false;
     this.manual = false;
+    this.hasEmittedPartial = false;
     this.speechFrames = [];
     this.ring = [];
     this.silenceMs = 0;
     this.voicedMs = 0;
 
     if (durationMs < this.minSpeechMs || voicedMs < this.minVoicedMs) {
+      if (hadPartial) {
+        return {
+          type: 'end',
+          audio: new Float32Array(0),
+          startMs,
+          endMs,
+          durationMs,
+          voicedMs,
+          partial: false,
+          empty: true,
+        };
+      }
       return { type: 'discarded', reason: 'too-short', durationMs, voicedMs };
     }
 
-    const totalLength = frames.reduce((acc, frame) => acc + frame.length, 0);
-    const audio = new Float32Array(totalLength);
-    let offset = 0;
-    for (const frame of frames) {
-      audio.set(frame, offset);
-      offset += frame.length;
-    }
-
-    return { type: 'end', audio, startMs, endMs, durationMs, voicedMs };
+    return {
+      type: 'end',
+      audio: concatFrames(frames),
+      startMs,
+      endMs,
+      durationMs,
+      voicedMs,
+      partial: false,
+    };
   }
 
   reset() {

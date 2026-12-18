@@ -1,4 +1,4 @@
-const CACHE_NAME = 'subtitulos-shell-v1';
+const CACHE_NAME = 'subtitulos-shell-v2';
 
 const SHELL_ASSETS = [
   './',

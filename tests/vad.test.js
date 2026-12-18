@@ -55,6 +55,33 @@ test('VadSegmenter descarta ruidos muy cortos', () => {
   assert.equal(events.some((e) => e.type === 'discarded'), true);
 });
 
+test('VadSegmenter emite bloques parciales progresivos en frases largas sin perder continuidad', () => {
+  const vad = new VadSegmenter({ chunkMs: 1500, hardChunkMs: 2200, silenceHangoverMs: 300, minVoicedMs: 100 });
+  const events = [];
+  let cursor = 0;
+  const push = (samples) => {
+    events.push(...vad.push(samples, cursor));
+    cursor += (samples.length / 16000) * 1000;
+  };
+
+  push(silence(100));
+  for (let i = 0; i < 3; i++) {
+    push(tone(1800, 0.1));
+    push(silence(60));
+  }
+  push(silence(400));
+
+  const ends = events.filter((e) => e.type === 'end');
+  const partials = ends.filter((e) => e.partial);
+  const finals = ends.filter((e) => !e.partial);
+
+  assert.ok(partials.length >= 1, 'debe emitir al menos un bloque parcial mientras habla');
+  assert.equal(finals.length, 1, 'debe emitir un bloque final al terminar la frase');
+  assert.ok(partials[0].durationMs >= 1800 && partials[0].durationMs <= 2100);
+  assert.ok(finals[0].startMs < partials[partials.length - 1].endMs, 'el bloque siguiente conserva superposición de contexto');
+  assert.ok(vad.speaking === false);
+});
+
 test('VadSegmenter soporta modo manual (mantener presionado)', () => {
   const vad = new VadSegmenter({ silenceHangoverMs: 600, minSpeechMs: 200, minVoicedMs: 100 });
   vad.push(silence(100), 0);

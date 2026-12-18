@@ -29,6 +29,13 @@
     <section class="video-panel" aria-label="Video del hablante">
       <video id="camera-video" playsinline muted></video>
       <canvas id="face-overlay" aria-hidden="true"></canvas>
+      <span class="engine-badge" id="engine-badge" hidden></span>
+      <div class="model-banner" id="model-banner" hidden>
+        <div class="progress-track">
+          <div class="progress-bar" id="model-banner-bar"></div>
+        </div>
+        <p id="model-banner-text"></p>
+      </div>
       <div class="no-face-hint" id="no-face-hint" hidden>
         Apunta la cámara al rostro de quien habla
       </div>
@@ -48,6 +55,7 @@
           <button class="control-btn" id="btn-font-minus" type="button" aria-label="Reducir tamaño de letra">A−</button>
           <button class="control-btn" id="btn-font-plus" type="button" aria-label="Aumentar tamaño de letra">A+</button>
         </div>
+        <button class="control-btn wide" id="btn-model" type="button" title="Cambiar entre Whisper Base (más preciso) y Whisper Tiny (más ligero)">Modelo: Base</button>
         <button class="control-btn wide" id="btn-mode" type="button" aria-pressed="false">Modo: Automático</button>
         <button class="control-btn wide" id="btn-lip-filter" type="button" aria-pressed="true">Filtro de labios: Sí</button>
         <button class="control-btn danger" id="btn-clear" type="button">Limpiar</button>

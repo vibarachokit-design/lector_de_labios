@@ -31,6 +31,30 @@ export function cleanTranscription(rawText) {
   return cleaned;
 }
 
+function normalizeWord(word) {
+  return word.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+}
+
+export function joinChunkText(previous, next) {
+  const a = (previous || '').trim();
+  const b = (next || '').trim();
+  if (!a) return b;
+  if (!b) return a;
+
+  const wordsA = a.split(' ');
+  const wordsB = b.split(' ');
+  const maxOverlap = Math.min(4, wordsA.length, wordsB.length);
+
+  for (let size = maxOverlap; size >= 1; size--) {
+    const tailA = wordsA.slice(-size).map(normalizeWord).join(' ');
+    const headB = wordsB.slice(0, size).map(normalizeWord).join(' ');
+    if (tailA && tailA === headB) {
+      return [...wordsA, ...wordsB.slice(size)].join(' ');
+    }
+  }
+  return `${a} ${b}`;
+}
+
 export function clampFontSize(px, min = 20, max = 56) {
   const value = Number(px);
   if (!Number.isFinite(value)) return 28;

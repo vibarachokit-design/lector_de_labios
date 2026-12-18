@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanTranscription, clampFontSize, appendSubtitle } from '../js/subtitle-text.js';
+import { cleanTranscription, clampFontSize, appendSubtitle, joinChunkText } from '../js/subtitle-text.js';
 
 test('cleanTranscription normaliza espacios y conserva frases válidas en español', () => {
   assert.equal(cleanTranscription('  Hola,   ¿cómo estás?  '), 'Hola, ¿cómo estás?');
@@ -15,6 +15,19 @@ test('cleanTranscription elimina alucinaciones comunes de silencio y ruido', () 
   assert.equal(cleanTranscription('Suscríbete al canal'), '');
   assert.equal(cleanTranscription('[Música]'), '');
   assert.equal(cleanTranscription('(Aplausos)'), '');
+});
+
+test('joinChunkText une bloques eliminando palabras repetidas en el corte', () => {
+  assert.equal(
+    joinChunkText('Transmiten mediante la picadura de la', 'de la hembra del mosquito.'),
+    'Transmiten mediante la picadura de la hembra del mosquito.',
+  );
+  assert.equal(
+    joinChunkText('Hola, ¿cómo', 'Cómo estás?'),
+    'Hola, ¿cómo estás?',
+  );
+  assert.equal(joinChunkText('', 'Primera parte'), 'Primera parte');
+  assert.equal(joinChunkText('Frase completa.', ''), 'Frase completa.');
 });
 
 test('clampFontSize limita el tamaño de letra entre 20 y 56 px', () => {

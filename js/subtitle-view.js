@@ -1,4 +1,4 @@
-import { appendSubtitle, clampFontSize, cleanTranscription } from './subtitle-text.js';
+import { appendSubtitle, clampFontSize, cleanTranscription, joinChunkText } from './subtitle-text.js';
 
 export class SubtitleView {
   constructor({
@@ -20,6 +20,7 @@ export class SubtitleView {
     this.onFontSizeChange = onFontSizeChange || (() => {});
 
     this.items = [];
+    this.liveText = '';
     this.fontSize = clampFontSize(initialFontSize);
     this.bindEvents();
     this.applyFontSize();
@@ -47,23 +48,40 @@ export class SubtitleView {
   }
 
   add(rawText) {
+    return this.addChunk(rawText, true);
+  }
+
+  addChunk(rawText, isFinal = true) {
     const cleaned = cleanTranscription(rawText);
-    if (!cleaned) return false;
-    this.items = appendSubtitle(this.items, cleaned, { maxItems: 40 });
-    this.render();
-    return true;
+    let changed = false;
+
+    if (cleaned) {
+      this.liveText = joinChunkText(this.liveText, cleaned);
+      changed = true;
+    }
+
+    if (isFinal && this.liveText) {
+      this.items = appendSubtitle(this.items, this.liveText, { maxItems: 40 });
+      this.liveText = '';
+      changed = true;
+    }
+
+    if (changed) this.render();
+    return changed;
   }
 
   clear() {
     this.items = [];
+    this.liveText = '';
     this.render();
   }
 
   render() {
-    if (this.emptyEl) this.emptyEl.hidden = this.items.length > 0;
+    const hasLive = this.liveText.length > 0;
+    if (this.emptyEl) this.emptyEl.hidden = this.items.length > 0 || hasLive;
 
     if (this.historyEl) {
-      const previous = this.items.slice(0, -1).slice(-4);
+      const previous = hasLive ? this.items.slice(-4) : this.items.slice(0, -1).slice(-4);
       this.historyEl.replaceChildren(
         ...previous.map((item) => {
           const p = document.createElement('p');
@@ -76,7 +94,8 @@ export class SubtitleView {
 
     if (this.currentEl) {
       const latest = this.items[this.items.length - 1];
-      this.currentEl.textContent = latest ? latest.text : '';
+      this.currentEl.textContent = hasLive ? this.liveText : latest ? latest.text : '';
+      this.currentEl.classList.toggle('is-live', hasLive);
     }
 
     this.scrollToBottom();

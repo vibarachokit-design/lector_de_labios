@@ -8,6 +8,12 @@ const STORAGE_KEYS = {
   fontSize: 'subtitulos.fontSize',
   mode: 'subtitulos.mode',
   lipFilter: 'subtitulos.lipFilter',
+  model: 'subtitulos.model',
+};
+
+const MODEL_LABELS = {
+  'whisper-tiny': 'Tiny',
+  'whisper-base': 'Base',
 };
 
 const $ = (id) => document.getElementById(id);
@@ -23,8 +29,13 @@ class SubtitleApp {
     this.progressBar = $('progress-bar');
     this.progressText = $('progress-text');
     this.switchCameraBtn = $('btn-switch-camera');
+    this.modelBtn = $('btn-model');
     this.modeBtn = $('btn-mode');
     this.lipFilterBtn = $('btn-lip-filter');
+    this.engineBadge = $('engine-badge');
+    this.modelBanner = $('model-banner');
+    this.modelBannerBar = $('model-banner-bar');
+    this.modelBannerText = $('model-banner-text');
     this.pttSection = $('ptt-section');
     this.pttBtn = $('btn-ptt');
     this.noFaceHint = $('no-face-hint');
@@ -35,6 +46,7 @@ class SubtitleApp {
 
     this.mode = localStorage.getItem(STORAGE_KEYS.mode) === 'manual' ? 'manual' : 'auto';
     this.lipFilterEnabled = localStorage.getItem(STORAGE_KEYS.lipFilter) !== 'false';
+    this.modelId = localStorage.getItem(STORAGE_KEYS.model) === 'whisper-tiny' ? 'whisper-tiny' : 'whisper-base';
     this.fontSize = Number(localStorage.getItem(STORAGE_KEYS.fontSize)) || 28;
 
     this.started = false;
@@ -71,12 +83,13 @@ class SubtitleApp {
     this.asr = new AsrClient({
       onProgress: (info) => this.handleProgress(info),
       onStage: (stage, device) => this.handleStage(stage, device),
-      onReady: (device) => this.handleModelReady(device),
+      onReady: (device, modelId) => this.handleModelReady(device, modelId),
       onResult: (result) => this.handleTranscriptionResult(result),
       onError: (error) => this.handleAsrError(error),
     });
 
     this.bindUi();
+    this.applyModelUi();
     this.applyModeUi();
     this.applyLipFilterUi();
     this.drawOverlayLoop();
@@ -86,7 +99,8 @@ class SubtitleApp {
     this.startBtn.addEventListener('click', () => this.start());
     this.errorRetryBtn.addEventListener('click', () => {
       this.errorDialog.close();
-      this.start();
+      if (this.started) this.loadSelectedModel();
+      else this.start();
     });
     this.switchCameraBtn.addEventListener('click', async () => {
       try {
@@ -97,6 +111,14 @@ class SubtitleApp {
       } finally {
         this.switchCameraBtn.disabled = false;
       }
+    });
+
+    this.modelBtn.addEventListener('click', () => {
+      this.modelId = this.modelId === 'whisper-base' ? 'whisper-tiny' : 'whisper-base';
+      localStorage.setItem(STORAGE_KEYS.model, this.modelId);
+      this.fileProgress.clear();
+      this.applyModelUi();
+      if (this.started) this.loadSelectedModel();
     });
 
     this.modeBtn.addEventListener('click', () => {
@@ -164,11 +186,24 @@ class SubtitleApp {
     }
 
     if (!this.modelReady) {
-      this.setProgressText('Descargando modelo de voz español (solo la primera vez)…', 5);
-      this.asr.load();
+      this.loadSelectedModel();
     } else {
       this.updateStatus();
     }
+  }
+
+  loadSelectedModel() {
+    this.modelReady = false;
+    this.fileProgress.clear();
+    this.updateStatus();
+    if (this.started) {
+      this.modelBanner.hidden = false;
+      this.setModelBannerText(`Preparando Whisper ${MODEL_LABELS[this.modelId]}…`, 2);
+    } else {
+      this.progressWrap.hidden = false;
+      this.setProgressText(`Preparando Whisper ${MODEL_LABELS[this.modelId]} (solo la primera vez)…`, 5);
+    }
+    this.asr.load(this.modelId);
   }
 
   handleProgress(info) {
@@ -180,23 +215,39 @@ class SubtitleApp {
     for (const value of this.fileProgress.values()) total += value;
     const avg = this.fileProgress.size > 0 ? Math.round(total / this.fileProgress.size) : 0;
     const shortName = this.lastProgressFile.split('/').pop() || 'modelo';
-    this.setProgressText(`Preparando modelo offline (${shortName})… ${avg}%`, avg);
+    this.setProgressText(`Descargando ${shortName}… ${avg}%`, avg);
+    this.setModelBannerText(`Descargando Whisper ${MODEL_LABELS[this.modelId]}… ${avg}%`, avg);
   }
 
   handleStage(stage, device) {
     if (stage === 'config') {
       this.setProgressText('Cargando configuración del modelo…', 3);
+      this.setModelBannerText('Cargando configuración del modelo…', 3);
     } else if (stage === 'model') {
-      this.setProgressText(`Inicializando Whisper (${device === 'webgpu' ? 'WebGPU' : 'WASM'})…`, 5);
+      const label = `Inicializando Whisper (${device === 'webgpu' ? 'WebGPU' : 'WASM'})…`;
+      this.setProgressText(label, 5);
+      this.setModelBannerText(label, 5);
     }
   }
 
-  handleModelReady(device) {
+  handleModelReady(device, modelId) {
     this.modelReady = true;
     this.startBtn.disabled = false;
     this.progressWrap.hidden = true;
+    this.modelBanner.hidden = true;
+
+    if (device) {
+      const label = MODEL_LABELS[modelId] || 'Whisper';
+      const engine = device === 'webgpu' ? 'WebGPU' : 'WASM';
+      this.engineBadge.hidden = false;
+      this.engineBadge.textContent = `${label} · ${engine}`;
+      this.engineBadge.classList.toggle('is-webgpu', device === 'webgpu');
+      this.engineBadge.title = device === 'webgpu'
+        ? 'Acelerado por tarjeta gráfica (WebGPU)'
+        : 'Usando procesador (WASM). WebGPU no está disponible en este navegador.';
+      this.statusPill.title = `Modelo: ${modelId} · Motor: ${engine}`;
+    }
     this.updateStatus();
-    if (device) this.statusPill.title = `Motor: ${device === 'webgpu' ? 'WebGPU' : 'WASM (CPU)'}`;
   }
 
   handleSpeechStart() {
@@ -211,7 +262,13 @@ class SubtitleApp {
     const hadFace = this.faceSeenDuringSpeech || faceNow;
     const lipsMoved = this.lipDetector.wasSpeakingBetween(segment.startMs, segment.endMs);
 
-    this.speechActive = false;
+    if (!segment.partial) this.speechActive = false;
+
+    if (segment.empty) {
+      this.subtitleView.addChunk('', true);
+      this.updateStatus();
+      return;
+    }
 
     if (this.lipFilterEnabled && this.lipDetector.landmarker) {
       if (hadFace && !lipsMoved) {
@@ -231,6 +288,7 @@ class SubtitleApp {
       endMs: segment.endMs,
       durationMs: segment.durationMs,
       voicedMs: segment.voicedMs,
+      partial: Boolean(segment.partial),
     });
   }
 
@@ -238,25 +296,30 @@ class SubtitleApp {
     this.inFlight = Math.max(0, this.inFlight - 1);
     const text = cleanTranscription(result.text);
     const meta = result.meta;
+    const isFinal = !meta?.partial;
 
     const likelyHallucination = meta && meta.voicedMs < 220 && text.split(' ').length > 7;
+    let added = false;
     if (text && !likelyHallucination) {
-      const added = this.subtitleView.add(text);
-      if (added && 'vibrate' in navigator && navigator.userActivation?.hasBeenActive) {
-        try {
-          navigator.vibrate(25);
-        } catch {}
-      }
+      added = this.subtitleView.addChunk(text, isFinal);
+    } else if (isFinal) {
+      added = this.subtitleView.addChunk('', true);
+    }
+
+    if (added && 'vibrate' in navigator && navigator.userActivation?.hasBeenActive) {
+      try {
+        navigator.vibrate(20);
+      } catch {}
     }
     this.updateStatus();
   }
 
   handleAsrError(error) {
-    this.inFlight = Math.max(0, this.inFlight - 1);
+    if (error.id != null || error.stage === 'transcribe') {
+      this.inFlight = Math.max(0, this.inFlight - 1);
+    }
+    this.modelBanner.hidden = true;
     if (error.stage === 'load') {
-      this.started = false;
-      this.startScreen.hidden = false;
-      this.startBtn.disabled = false;
       this.showError({
         title: 'No se pudo cargar el modelo de voz',
         message: `Revisa que los archivos del modelo estén disponibles e inténtalo de nuevo. (${error.message})`,
@@ -264,6 +327,15 @@ class SubtitleApp {
     } else {
       this.flashStatus('No se pudo transcribir esa frase. Intenta de nuevo.');
     }
+  }
+
+  applyModelUi() {
+    const isBase = this.modelId === 'whisper-base';
+    this.modelBtn.textContent = isBase ? 'Modelo: Base' : 'Modelo: Tiny';
+    this.modelBtn.setAttribute('aria-pressed', String(isBase));
+    this.modelBtn.title = isBase
+      ? 'Whisper Base: mayor precisión (74 M parámetros). Pulsa para cambiar a Tiny (más ligero).'
+      : 'Whisper Tiny: más ligero y rápido (39 M parámetros). Pulsa para cambiar a Base (más preciso).';
   }
 
   applyModeUi() {
@@ -290,7 +362,7 @@ class SubtitleApp {
     } else if (this.mode === 'manual') {
       this.statusPill.textContent = this.speechActive ? 'Grabando…' : 'Mantén presionado al hablar';
     } else if (this.speechActive) {
-      this.statusPill.textContent = 'Escuchando…';
+      this.statusPill.textContent = this.inFlight > 0 ? 'Transcribiendo…' : 'Escuchando…';
     } else if (this.inFlight > 0) {
       this.statusPill.textContent = 'Procesando…';
     } else {
@@ -307,6 +379,11 @@ class SubtitleApp {
   setProgressText(text, percent) {
     this.progressText.textContent = text;
     this.progressBar.style.width = `${Math.min(100, Math.max(0, percent))}%`;
+  }
+
+  setModelBannerText(text, percent) {
+    this.modelBannerText.textContent = text;
+    this.modelBannerBar.style.width = `${Math.min(100, Math.max(0, percent))}%`;
   }
 
   showError(error) {

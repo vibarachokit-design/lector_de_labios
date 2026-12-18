@@ -13,25 +13,29 @@ env.localModelPath = new URL('../models/', import.meta.url).href;
 env.useBrowserCache = true;
 env.useWasmCache = true;
 env.backends.onnx.wasm.wasmPaths = new URL('../vendor/ort/', import.meta.url).href;
-env.backends.onnx.wasm.numThreads = 1;
+env.backends.onnx.wasm.numThreads = self.crossOriginIsolated
+  ? Math.min(4, Math.max(1, (self.navigator?.hardwareConcurrency || 2) - 1))
+  : 1;
 
-const MODEL_ID = 'whisper-tiny';
-const MODEL_DIR = new URL(`../models/${MODEL_ID}/`, import.meta.url);
+const SUPPORTED_MODELS = new Set(['whisper-tiny', 'whisper-base']);
 
 let transcriber = null;
 let activeDevice = null;
+let activeModel = null;
 let queue = Promise.resolve();
 
-async function fetchJson(name) {
-  const response = await fetch(new URL(name, MODEL_DIR));
+async function fetchJson(baseUrl, name) {
+  const response = await fetch(new URL(name, baseUrl));
   if (!response.ok) throw new Error(`No se pudo cargar ${name} (${response.status})`);
   return response.json();
 }
 
-async function createTranscriber(device) {
+async function createTranscriber(modelId, device) {
+  const modelDir = new URL(`../models/${modelId}/`, import.meta.url);
   const progress_callback = (info) => {
     self.postMessage({
       type: 'progress',
+      modelId,
       file: info.file || '',
       status: info.status || '',
       progress: typeof info.progress === 'number' ? info.progress : null,
@@ -40,12 +44,12 @@ async function createTranscriber(device) {
     });
   };
 
-  self.postMessage({ type: 'stage', stage: 'config' });
+  self.postMessage({ type: 'stage', stage: 'config', modelId });
   const [tokenizerJson, tokenizerConfig, preprocessorConfig, modelConfig] = await Promise.all([
-    fetchJson('tokenizer.json'),
-    fetchJson('tokenizer_config.json'),
-    fetchJson('preprocessor_config.json'),
-    fetchJson('config.json'),
+    fetchJson(modelDir, 'tokenizer.json'),
+    fetchJson(modelDir, 'tokenizer_config.json'),
+    fetchJson(modelDir, 'preprocessor_config.json'),
+    fetchJson(modelDir, 'config.json'),
   ]);
 
   const tokenizer = new WhisperTokenizer(tokenizerJson, tokenizerConfig);
@@ -55,8 +59,8 @@ async function createTranscriber(device) {
     feature_extractor: featureExtractor,
   });
 
-  self.postMessage({ type: 'stage', stage: 'model', device });
-  const model = await WhisperForConditionalGeneration.from_pretrained(MODEL_ID, {
+  self.postMessage({ type: 'stage', stage: 'model', modelId, device });
+  const model = await WhisperForConditionalGeneration.from_pretrained(modelId, {
     config: modelConfig,
     device,
     dtype: 'q8',
@@ -71,32 +75,37 @@ async function createTranscriber(device) {
   });
 }
 
-async function loadModel() {
-  if (transcriber) {
-    self.postMessage({ type: 'ready', device: activeDevice });
+async function loadModel(requestedModel) {
+  const modelId = SUPPORTED_MODELS.has(requestedModel) ? requestedModel : 'whisper-tiny';
+  if (transcriber && activeModel === modelId) {
+    self.postMessage({ type: 'ready', device: activeDevice, modelId });
     return;
   }
+
+  transcriber = null;
+  activeModel = null;
 
   const prefersWebGpu = Boolean(self.navigator?.gpu);
   if (prefersWebGpu) {
     try {
       transcriber = await Promise.race([
-        createTranscriber('webgpu'),
+        createTranscriber(modelId, 'webgpu'),
         new Promise((_, reject) => setTimeout(() => reject(new Error('Tiempo de espera WebGPU agotado')), 12000)),
       ]);
       activeDevice = 'webgpu';
     } catch (error) {
       transcriber = null;
-      self.postMessage({ type: 'device-fallback', from: 'webgpu', to: 'wasm', reason: String(error?.message || error) });
+      self.postMessage({ type: 'device-fallback', modelId, from: 'webgpu', to: 'wasm', reason: String(error?.message || error) });
     }
   }
 
   if (!transcriber) {
-    transcriber = await createTranscriber('wasm');
+    transcriber = await createTranscriber(modelId, 'wasm');
     activeDevice = 'wasm';
   }
 
-  self.postMessage({ type: 'ready', device: activeDevice });
+  activeModel = modelId;
+  self.postMessage({ type: 'ready', device: activeDevice, modelId });
 }
 
 async function transcribe(id, audio) {
@@ -106,11 +115,15 @@ async function transcribe(id, audio) {
     language: 'es',
     task: 'transcribe',
     return_timestamps: false,
+    chunk_length_s: 10,
+    stride_length_s: 1,
   });
   const text = Array.isArray(result) ? result.map((r) => r.text).join(' ') : result?.text || '';
   self.postMessage({
     type: 'result',
     id,
+    modelId: activeModel,
+    device: activeDevice,
     text,
     elapsedMs: Math.round(performance.now() - startedAt),
   });
@@ -119,9 +132,11 @@ async function transcribe(id, audio) {
 self.onmessage = (event) => {
   const message = event.data;
   if (message?.type === 'load') {
-    loadModel().catch((error) => {
-      self.postMessage({ type: 'error', stage: 'load', message: String(error?.message || error) });
-    });
+    queue = queue
+      .then(() => loadModel(message.modelId))
+      .catch((error) => {
+        self.postMessage({ type: 'error', stage: 'load', modelId: message.modelId, message: String(error?.message || error) });
+      });
   } else if (message?.type === 'transcribe') {
     const audio = new Float32Array(message.audio);
     queue = queue
