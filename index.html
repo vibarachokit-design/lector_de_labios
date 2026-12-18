@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="description" content="Subtítulos en vivo en español para personas sordas. Procesamiento 100% local en tu dispositivo.">
+  <title>Subtítulos en vivo — Español</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="app-shell" id="app-shell">
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h1>Subtítulos en vivo</h1>
+      </div>
+      <div class="top-actions">
+        <span class="status-pill" id="status-pill" role="status" aria-live="polite">Listo para iniciar</span>
+        <button class="icon-btn" id="btn-switch-camera" type="button" title="Cambiar cámara" aria-label="Cambiar entre cámara trasera y frontal">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M9 3 7.2 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.2L15 3H9Zm3 5a5 5 0 0 1 4.9 4H19l-3 3.5-3-3.5h2.1A3 3 0 0 0 9 12H7a5 5 0 0 1 5-4Zm-2 8h2.1A3 3 0 0 0 15 14h2a5 5 0 0 1-5 4 5 5 0 0 1-4.9-4H5l3-3.5L11 14H8.1A3 3 0 0 0 10 16Z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="video-panel" aria-label="Video del hablante">
+      <video id="camera-video" playsinline muted></video>
+      <canvas id="face-overlay" aria-hidden="true"></canvas>
+      <div class="no-face-hint" id="no-face-hint" hidden>
+        Apunta la cámara al rostro de quien habla
+      </div>
+    </section>
+
+    <section class="subtitles-panel" aria-label="Subtítulos en español">
+      <div class="subtitles-scroll" aria-live="polite" aria-atomic="false">
+        <p class="empty-hint" id="empty-hint">
+          Los subtítulos aparecerán aquí cuando alguien hable frente a la cámara.
+        </p>
+        <div id="subtitle-history"></div>
+        <p class="current-subtitle" id="current-subtitle"></p>
+      </div>
+
+      <div class="controls-bar">
+        <div class="control-group" role="group" aria-label="Tamaño de letra">
+          <button class="control-btn" id="btn-font-minus" type="button" aria-label="Reducir tamaño de letra">A−</button>
+          <button class="control-btn" id="btn-font-plus" type="button" aria-label="Aumentar tamaño de letra">A+</button>
+        </div>
+        <button class="control-btn wide" id="btn-mode" type="button" aria-pressed="false">Modo: Automático</button>
+        <button class="control-btn wide" id="btn-lip-filter" type="button" aria-pressed="true">Filtro de labios: Sí</button>
+        <button class="control-btn danger" id="btn-clear" type="button">Limpiar</button>
+      </div>
+
+      <div class="ptt-section" id="ptt-section" hidden>
+        <button class="ptt-btn" id="btn-ptt" type="button">
+          Mantén presionado mientras hablan
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <div class="start-screen" id="start-screen">
+    <div class="start-card">
+      <div class="start-logo" aria-hidden="true">
+        <span></span><span></span><span></span>
+      </div>
+      <h2>Subtítulos en vivo</h2>
+      <p class="start-subtitle">Conversaciones en español para personas sordas, con video en vivo y lectura de labios asistida.</p>
+      <ul class="start-features">
+        <li><strong>100% privado:</strong> el audio y el video nunca salen de tu celular.</li>
+        <li><strong>Funciona sin internet:</strong> tras la primera carga del modelo (~40 MB).</li>
+        <li><strong>Dos modos:</strong> automático en lugares tranquilos y botón para lugares con ruido.</li>
+      </ul>
+
+      <div class="progress-wrap" id="progress-wrap" hidden>
+        <div class="progress-track">
+          <div class="progress-bar" id="progress-bar"></div>
+        </div>
+        <p class="progress-text" id="progress-text"></p>
+      </div>
+
+      <button class="start-btn" id="btn-start" type="button">Comenzar conversación</button>
+      <p class="start-note">Se pedirá permiso para usar la cámara y el micrófono.</p>
+    </div>
+  </div>
+
+  <dialog class="error-dialog" id="error-dialog">
+    <h3 id="error-title">Ocurrió un problema</h3>
+    <p id="error-message"></p>
+    <button class="start-btn" id="btn-error-retry" type="button">Reintentar</button>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
